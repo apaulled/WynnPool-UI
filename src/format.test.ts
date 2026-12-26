@@ -1,9 +1,48 @@
 import { describe, expect, it } from "vitest";
-import { chartData, oddsSummary, poolLabel, rewardLabel } from "./format";
+import {
+  chartData,
+  matchesRewardFilters,
+  oddsSummary,
+  poolLabel,
+  rewardLabel,
+  type RewardFilterSelection,
+} from "./format";
 import type { GraphSeries, OddsPool } from "./types";
 
 describe("format helpers", () => {
-  it("creates chronologically ordered chart points and fills absent weeks with zero", () => {
+  it("matches rewards against selected tiers, no-tier, and Ward filters", () => {
+    const selected: RewardFilterSelection = {
+      unique: false,
+      rare: true,
+      legendary: false,
+      fabled: false,
+      mythic: false,
+      noTier: false,
+      ward: true,
+    };
+
+    expect(matchesRewardFilters({ name: "Relic", type: "ITEM", tier: "RARE" }, selected)).toBe(true);
+    expect(matchesRewardFilters({ name: "Relic", type: "ITEM", tier: "UNIQUE" }, selected)).toBe(false);
+    expect(matchesRewardFilters({ name: "Orange Ward", type: "ITEM", tier: null }, selected)).toBe(true);
+    expect(matchesRewardFilters({ name: "Orange Ward Extra", type: "ITEM", tier: null }, selected)).toBe(false);
+  });
+
+  it("does not match rewards when all filters are unchecked", () => {
+    const selected: RewardFilterSelection = {
+      unique: false,
+      rare: false,
+      legendary: false,
+      fabled: false,
+      mythic: false,
+      noTier: false,
+      ward: false,
+    };
+
+    expect(matchesRewardFilters({ name: "Relic", type: "ITEM", tier: "RARE" }, selected)).toBe(false);
+    expect(matchesRewardFilters({ name: "Relic", type: "ITEM", tier: null }, selected)).toBe(false);
+  });
+
+  it("creates chronologically ordered chart points and fills absent pool data with zero", () => {
     const series: GraphSeries[] = [
       {
         id: "camp-a-relic",
@@ -36,6 +75,7 @@ describe("format helpers", () => {
     const pool: OddsPool = {
       type: "raid",
       internalName: "nameless",
+      recorded_weeks: 1,
       rewards: [
         {
           name: "Tome",

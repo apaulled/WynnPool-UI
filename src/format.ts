@@ -1,5 +1,20 @@
 import type { GraphSeries, OddsPool, PoolFilter, RewardFilter } from "./types";
 
+export const REWARD_FILTER_OPTIONS = [
+  { key: "ward", label: "Wards" },
+  { key: "mythic", label: "Mythic" },
+  { key: "fabled", label: "Fabled" },
+  { key: "legendary", label: "Legendary" },
+  { key: "rare", label: "Rare" },
+  { key: "unique", label: "Unique" },
+  { key: "noTier", label: "No tier" },
+] as const;
+
+export type RewardFilterKey = (typeof REWARD_FILTER_OPTIONS)[number]["key"];
+export type RewardFilterSelection = Record<RewardFilterKey, boolean>;
+
+const TIER_FILTER_KEYS = ["unique", "rare", "legendary", "fabled", "mythic"] as const;
+
 export const SERIES_COLORS = [
   "#64dfad",
   "#69b9ff",
@@ -20,6 +35,17 @@ export function poolLabel(pool: PoolFilter | OddsPool): string {
 export function rewardLabel(reward: RewardFilter): string {
   const tier = reward.tier ? ` · ${capitalize(reward.tier)}` : "";
   return `${reward.name}${tier} · ${reward.type.toLowerCase()}`;
+}
+
+export function matchesRewardFilters(
+  reward: RewardFilter,
+  selected: RewardFilterSelection,
+): boolean {
+  const tier = reward.tier?.toLowerCase();
+  const selectedTier = TIER_FILTER_KEYS.find((key) => key === tier);
+  const matchesTier = selectedTier ? selected[selectedTier] : !reward.tier && selected.noTier;
+  const matchesWardName = selected.ward && /^\S+\s+Ward$/i.test(reward.name);
+  return matchesTier || matchesWardName;
 }
 
 export function capitalize(value: string): string {

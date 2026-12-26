@@ -22,11 +22,29 @@ import {
   YAxis,
 } from "recharts";
 import { getGraph, getOdds } from "./api";
-import { chartData, oddsSummary, poolLabel, rewardLabel, SERIES_COLORS } from "./format";
+import {
+  chartData,
+  matchesRewardFilters,
+  oddsSummary,
+  poolLabel,
+  REWARD_FILTER_OPTIONS,
+  rewardLabel,
+  SERIES_COLORS,
+} from "./format";
+import type { RewardFilterKey, RewardFilterSelection } from "./format";
 import type { GraphResponse, OddsResponse, PoolType } from "./types";
 
 type View = "history" | "odds";
 type LoadState<T> = { data: T | null; error: string | null; loading: boolean };
+const DEFAULT_REWARD_FILTERS: RewardFilterSelection = {
+  unique: true,
+  rare: true,
+  legendary: true,
+  fabled: true,
+  mythic: true,
+  noTier: true,
+  ward: true,
+};
 
 function useRemote<T>(loader: () => Promise<T>, dependencies: unknown[]) {
   const [state, setState] = useState<LoadState<T>>({
@@ -65,10 +83,11 @@ function useRemote<T>(loader: () => Promise<T>, dependencies: unknown[]) {
 
 function App() {
   const [view, setView] = useState<View>("history");
-  const [poolType, setPoolType] = useState<PoolType | "all">("all");
+  const [poolType, setPoolType] = useState<PoolType | "all">("camp");
   const [poolName, setPoolName] = useState("");
   const [rewardName, setRewardName] = useState("");
   const [poolSearch, setPoolSearch] = useState("");
+  const [rewardFilters, setRewardFilters] = useState(DEFAULT_REWARD_FILTERS);
 
   const graphRequest = useRemote<GraphResponse>(
     () =>
@@ -84,18 +103,60 @@ function App() {
   const graph = graphRequest.data;
   const odds = oddsRequest.data;
   const activeRequest = view === "history" ? graphRequest : oddsRequest;
-  const summaries = useMemo(() => oddsSummary(odds?.pools ?? []), [odds]);
+  const filteredGraph = useMemo<GraphResponse | null>(() => {
+    if (!graph) return null;
+    return {
+      ...graph,
+      filters: {
+        ...graph.filters,
+        rewards: graph.filters.rewards.filter((reward) =>
+          matchesRewardFilters(reward, rewardFilters),
+        ),
+      },
+      series: graph.series.filter((series) =>
+        matchesRewardFilters(series.reward, rewardFilters),
+      ),
+    };
+  }, [graph, rewardFilters]);
   const filteredPools = useMemo(() => {
     const needle = poolSearch.trim().toLowerCase();
-    return (odds?.pools ?? []).filter((pool) =>
-      `${pool.internalName} ${pool.type}`.toLowerCase().includes(needle),
-    );
-  }, [odds, poolSearch]);
-  const plottedData = useMemo(() => chartData(graph?.series ?? []), [graph]);
+    return (odds?.pools ?? [])
+      .map((pool) => ({
+        ...pool,
+        rewards: pool.rewards.filter((reward) => matchesRewardFilters(reward, rewardFilters)),
+      }))
+      .filter(
+        (pool) =>
+          pool.rewards.length > 0 &&
+          `${pool.internalName} ${pool.type}`.toLowerCase().includes(needle),
+      );
+  }, [odds, poolSearch, rewardFilters]);
+  const summaries = useMemo(() => oddsSummary(filteredPools), [filteredPools]);
+  const plottedData = useMemo(
+    () => chartData(filteredGraph?.series ?? []),
+    [filteredGraph],
+  );
+  const hasSelectedRewardFilters = Object.values(rewardFilters).some(Boolean);
+  const visibleWeekCount =
+    view === "history" ? graph?.weeks.length ?? 0 : odds?.recorded_weeks ?? 0;
+  const typeOptions: (PoolType | "all")[] =
+    view === "history" ? ["camp", "raid"] : ["all", "camp", "raid"];
 
   function chooseType(type: PoolType | "all") {
     setPoolType(type);
     setPoolName("");
+  }
+
+  function chooseRewardFilter(key: RewardFilterKey, checked: boolean) {
+    setRewardFilters((previous) => ({ ...previous, [key]: checked }));
+    setRewardName("");
+  }
+
+  function chooseView(nextView: View) {
+    if (nextView === "history" && poolType === "all") {
+      setPoolType("camp");
+    }
+    setView(nextView);
   }
 
   return (
@@ -109,14 +170,14 @@ function App() {
         <nav className="side-nav" aria-label="Main views">
           <button
             className={`side-link ${view === "history" ? "selected" : ""}`}
-            onClick={() => setView("history")}
+            onClick={() => chooseView("history")}
           >
             <Activity size={17} /> <span>Pool history</span>
             {view === "history" && <span className="nav-indicator" />}
           </button>
           <button
             className={`side-link ${view === "odds" ? "selected" : ""}`}
-            onClick={() => setView("odds")}
+            onClick={() => chooseView("odds")}
           >
             <ArrowDownWideNarrow size={17} /> <span>Reward odds</span>
             {view === "odds" && <span className="nav-indicator" />}
@@ -152,12 +213,12 @@ function App() {
                     : "See how often each reward appears across recorded weekly snapshots."}
                 </p>
               </div>
-              <div className="data-badge"><Database size={15} /><span>{weekCountLabel(odds?.recorded_weeks ?? graph?.weeks.length ?? 0).toUpperCase()} RECORDED</span></div>
+              <div className="data-badge"><Database size={15} /><span>{weekCountLabel(visibleWeekCount).toUpperCase()} RECORDED</span></div>
             </div>
           </section>
 
           <div className="type-filter" role="group" aria-label="Filter pool type">
-            {(["all", "camp", "raid"] as const).map((type) => (
+            {typeOptions.map((type) => (
               <button
                 key={type}
                 className={`type-chip ${poolType === type ? "active" : ""}`}
@@ -177,24 +238,36 @@ function App() {
           )}
 
           {view === "history" ? (
-            <HistoryView
-              graph={graph}
-              plottedData={plottedData}
-              loading={graphRequest.loading}
-              poolName={poolName}
-              rewardName={rewardName}
-              onPoolName={setPoolName}
-              onRewardName={setRewardName}
-            />
+            <div className="view-layout">
+              <RewardFilterPanel selected={rewardFilters} onChange={chooseRewardFilter} />
+              <div className="view-content">
+                <HistoryView
+                  graph={filteredGraph}
+                  plottedData={plottedData}
+                  loading={graphRequest.loading}
+                  poolName={poolName}
+                  rewardName={rewardName}
+                  hasSelectedRewardFilters={hasSelectedRewardFilters}
+                  onPoolName={setPoolName}
+                  onRewardName={setRewardName}
+                />
+              </div>
+            </div>
           ) : (
-            <OddsView
-              odds={odds}
-              pools={filteredPools}
-              search={poolSearch}
-              onSearch={setPoolSearch}
-              loading={oddsRequest.loading}
-              summary={summaries}
-            />
+            <div className="view-layout">
+              <RewardFilterPanel selected={rewardFilters} onChange={chooseRewardFilter} />
+              <div className="view-content">
+                <OddsView
+                  odds={odds}
+                  pools={filteredPools}
+                  search={poolSearch}
+                  onSearch={setPoolSearch}
+                  loading={oddsRequest.loading}
+                  summary={summaries}
+                  hasSelectedRewardFilters={hasSelectedRewardFilters}
+                />
+              </div>
+            </div>
           )}
 
           <footer className="footer">
@@ -207,12 +280,41 @@ function App() {
   );
 }
 
+function RewardFilterPanel({
+  selected,
+  onChange,
+}: {
+  selected: RewardFilterSelection;
+  onChange: (key: RewardFilterKey, checked: boolean) => void;
+}) {
+  return (
+    <aside className="reward-filter-panel" aria-label="Reward item filters">
+      <div className="card-kicker">ITEM FILTERS</div>
+      <h2>Show rewards</h2>
+      <p className="reward-filter-note">Matches any checked category.</p>
+      <div className="reward-filter-list">
+        {REWARD_FILTER_OPTIONS.map(({ key, label }) => (
+          <label className="reward-filter-option" key={key}>
+            <input
+              type="checkbox"
+              checked={selected[key]}
+              onChange={(event) => onChange(key, event.target.checked)}
+            />
+            <span>{label}</span>
+          </label>
+        ))}
+      </div>
+    </aside>
+  );
+}
+
 interface HistoryViewProps {
   graph: GraphResponse | null;
   plottedData: Record<string, string | number>[];
   loading: boolean;
   poolName: string;
   rewardName: string;
+  hasSelectedRewardFilters: boolean;
   onPoolName: (value: string) => void;
   onRewardName: (value: string) => void;
 }
@@ -223,6 +325,7 @@ function HistoryView({
   loading,
   poolName,
   rewardName,
+  hasSelectedRewardFilters,
   onPoolName,
   onRewardName,
 }: HistoryViewProps) {
@@ -311,7 +414,19 @@ function HistoryView({
                   </LineChart>
                 </ResponsiveContainer>
               ) : (
-                <EmptyState icon={<Activity size={22} />} title="Select a filter to draw the chart" text="Choose a reward to compare pools, or choose a pool to see its reward history." />
+                <EmptyState
+                  icon={<Activity size={22} />}
+                  title={
+                    hasSelectedRewardFilters
+                      ? "Select a filter to draw the chart"
+                      : "No item categories selected"
+                  }
+                  text={
+                    hasSelectedRewardFilters
+                      ? "Choose a reward to compare pools, or choose a pool to see its reward history."
+                      : "Check at least one item filter to show rewards."
+                  }
+                />
               )}
             </div>
             {graph.series.length > 0 && (
@@ -363,13 +478,22 @@ interface OddsViewProps {
   onSearch: (value: string) => void;
   loading: boolean;
   summary: { pools: number; rewards: number };
+  hasSelectedRewardFilters: boolean;
 }
 
-function OddsView({ odds, pools, search, onSearch, loading, summary }: OddsViewProps) {
+function OddsView({
+  odds,
+  pools,
+  search,
+  onSearch,
+  loading,
+  summary,
+  hasSelectedRewardFilters,
+}: OddsViewProps) {
   return (
     <>
       <section className="stats-grid">
-        <StatCard label="RECORDED WEEKS" value={odds?.recorded_weeks ?? 0} caption="Weekly API snapshots" icon={<Database size={17} />} />
+        <StatCard label="RECORDED WEEKS" value={odds?.recorded_weeks ?? 0} caption="Weeks with pool data" icon={<Database size={17} />} />
         <StatCard label="CAMPS & RAIDS" value={summary.pools} caption="Pools with history" icon={<Swords size={17} />} />
         <StatCard label="REWARD ENTRIES" value={summary.rewards} caption="Across visible pools" icon={<Activity size={17} />} />
       </section>
@@ -385,7 +509,7 @@ function OddsView({ odds, pools, search, onSearch, loading, summary }: OddsViewP
                 <summary>
                   <span className={`pool-type-icon ${pool.type}`}><Swords size={16} /></span>
                   <span className="pool-summary-name">{pool.internalName}<small>{pool.type === "camp" ? "CAMP" : "RAID"} · {pool.rewards.length} REWARDS</small></span>
-                  <span className="pool-summary-weeks">{weekCountLabel(odds?.recorded_weeks ?? 0)}</span>
+                  <span className="pool-summary-weeks">{weekCountLabel(pool.recorded_weeks)}</span>
                   <ChevronDown size={17} className="pool-chevron" />
                 </summary>
                 <div className="table-scroll">
@@ -396,7 +520,7 @@ function OddsView({ odds, pools, search, onSearch, loading, summary }: OddsViewP
                         <tr key={`${reward.name}-${reward.type}-${reward.tier ?? ""}`}>
                           <td className="reward-name">{reward.name}{reward.tier && <span className={`tier tier-${reward.tier.toLowerCase()}`}>{reward.tier}</span>}</td>
                           <td><span className="reward-type">{reward.type.toLowerCase()}</span></td>
-                          <td className="week-count">{reward.weeks_present}<span> / {odds?.recorded_weeks ?? 0}</span></td>
+                          <td className="week-count">{reward.weeks_present}<span> / {pool.recorded_weeks}</span></td>
                           <td><div className="rate-cell"><div className="rate-track"><div className="rate-fill" style={{ width: `${Math.min(reward.appearance_percent, 100)}%` }} /></div><strong>{reward.appearance_percent.toFixed(1)}%</strong></div></td>
                           <td className="amount-cell">{formatAmount(reward.amount_share_per_week)}</td>
                         </tr>
@@ -408,12 +532,28 @@ function OddsView({ odds, pools, search, onSearch, loading, summary }: OddsViewP
             ))}
           </div>
         ) : loading ? <LoadingState /> : (
-          <EmptyState icon={<Search size={22} />} title={search ? "No matching pools" : "No snapshots recorded yet"} text={search ? "Try a different name or clear the search." : "Pool statistics will appear once the first API snapshot is saved."} />
+          <EmptyState
+            icon={<Search size={22} />}
+            title={
+              !hasSelectedRewardFilters
+                ? "No item categories selected"
+                : search
+                  ? "No matching pools"
+                  : "No snapshots recorded yet"
+            }
+            text={
+              !hasSelectedRewardFilters
+                ? "Check at least one item filter to show rewards."
+                : search
+                  ? "Try a different name or clear the search."
+                  : "Pool statistics will appear once the first API snapshot is saved."
+            }
+          />
         )}
       </section>
       <div className="insight-strip">
         <div className="insight-icon"><CircleHelp size={17} /></div>
-        <p><strong>How to read this:</strong> appearance rate is the share of recorded weeks containing the reward. Average amount per week is the sum of listed amounts divided by all recorded weeks, including weeks when it was absent.</p>
+        <p><strong>How to read this:</strong> each pool’s rates use weeks with data for its type, even when showing all pools. Appearance rate counts weeks containing the reward; average amount includes weeks when it was absent.</p>
       </div>
     </>
   );

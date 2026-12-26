@@ -48,6 +48,7 @@ export interface OddsReward {
 export interface OddsPool {
   type: PoolType;
   internalName: string;
+  recorded_weeks: number;
   rewards: OddsReward[];
 }
 
